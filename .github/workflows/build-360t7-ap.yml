@@ -1,0 +1,128 @@
+name: Build 360T7 Pure AP (ImmortalWrt 24.10 / mt_wifi 7.6.6.1 + FW 20240823)
+
+env:
+  REPO_URL: https://github.com/padavanonly/immortalwrt-mt798x-6.6
+  REPO_BRANCH: openwrt-24.10-6.6
+  CONFIG_FILE: 360t7-ap.config
+  DIY_P1_SH: diy-part1.sh
+  DIY_P2_SH: diy-part2.sh
+  TZ: Asia/Shanghai
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-360t7-ap.yml'
+      - '360t7-ap.config'
+      - 'diy-part1.sh'
+      - 'diy-part2.sh'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout recipe
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo timedatectl set-timezone "$TZ"
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev lld llvm lrzsz msmtp ninja-build p7zip p7zip-full \
+            patch pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c \
+            rsync scons squashfs-tools subversion swig texinfo uglifyjs unzip vim wget xmlto xxd zlib1g-dev zstd
+          sudo mkdir -p /workdir
+          sudo chown "$USER:$GROUPS" /workdir
+
+      - name: Clone ImmortalWrt MT798x (24.10-6.6)
+        working-directory: /workdir
+        run: |
+          git clone --depth 1 -b "$REPO_BRANCH" --single-branch "$REPO_URL" openwrt
+          ln -sf /workdir/openwrt "$GITHUB_WORKSPACE/openwrt"
+
+      - name: Run diy-part1.sh
+        run: |
+          chmod +x "$GITHUB_WORKSPACE/$DIY_P1_SH"
+          cd openwrt
+          "$GITHUB_WORKSPACE/$DIY_P1_SH"
+
+      - name: Update & install feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply config & diy-part2.sh (FW 20240823 + uhttpd 93b05e0b + SAEnguine assert)
+        run: |
+          cp "$GITHUB_WORKSPACE/$CONFIG_FILE" openwrt/.config
+          chmod +x "$GITHUB_WORKSPACE/$DIY_P2_SH"
+          cd openwrt
+          "$GITHUB_WORKSPACE/$DIY_P2_SH"
+          make defconfig
+
+      - name: Download sources
+        run: |
+          cd openwrt
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \; -delete
+
+      - name: Compile firmware
+        run: |
+          cd openwrt
+          echo "=== Target & security sanity check ==="
+          grep -E 'CONFIG_TARGET_mediatek_filogic_DEVICE_qihoo_360t7=y|CONFIG_PACKAGE_kmod-mt_wifi=y|CONFIG_MTK_MT7981_NEW_FW=y' .config
+          grep -E 'PKG_SOURCE_DATE|PKG_SOURCE_VERSION' package/network/services/uhttpd/Makefile
+          grep -E 'MT7981_FW_DIR' package/mtk/drivers/mt_wifi/Makefile | head -n 1
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          cp -v openwrt/bin/targets/mediatek/filogic/*360t7* "$GITHUB_WORKSPACE/release/"
+          cp -v openwrt/.config "$GITHUB_WORKSPACE/release/build.config"
+          ls -lh "$GITHUB_WORKSPACE/release/"
+          sha256sum "$GITHUB_WORKSPACE/release/"* > "$GITHUB_WORKSPACE/release/SHA256SUMS.txt"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 360t7-ap-mtwifi7661-fw20240823-patched
+          path: release/
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: 360t7-ap-${{ github.run_number }}
+          name: 360T7 Pure AP (mt_wifi 7.6.6.1 + FW 20240823 + SAEnguine & uhttpd patched) #${{ github.run_number }}
+          files: release/*
+          body: |
+            - Base: `padavanonly/immortalwrt-mt798x-6.6` (`openwrt-24.10-6.6`, Linux 6.6)
+            - Target: `qihoo_360t7` (108M `ubi`, matches `360,t7` partition layout)
+            - Driver: `mt_wifi 7.6.6.1` with SAEnguine security patches `023~042`
+            - Wi-Fi FW: `mt7981-fw-20240823` (SHA256 verified against old router)
+            - `uhttpd`: `2026-11-05~93b05e0b` (fixes GHSA-788h-w5m4-j5xv CVSS 9.8 & CVE-2026-102338 CVSS 7.5)
+            - Flashing from 21.02: **back up mtd1/3/4/6/7 first, do NOT keep old config (`sysupgrade -n -F`)**.
