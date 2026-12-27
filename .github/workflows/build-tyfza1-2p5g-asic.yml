@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout recipe
@@ -38,20 +38,33 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Install build dependencies
+      - name: Install build dependencies (ubuntu-24.04 + clang-18 + rustup)
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo timedatectl set-timezone "$TZ"
           sudo apt-get update -y
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
-            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
-            libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
-            libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs \
-            msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
-            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
-            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+            bzip2 ccache clang clang-18 cmake cpio curl device-tree-compiler fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool libc6-dev-i386 libelf-dev \
+            libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev \
+            libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool lld lld-18 llvm llvm-18 lrzsz \
+            mkisofs msmtp ninja-build p7zip p7zip-full patch pkgconf python3 python3-pyelftools \
+            python3-setuptools qemu-utils rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev libgnutls28-dev libjson-c-dev libyaml-dev
+          # Fail fast if clang cannot compile bare-metal Taroko MIPS-I firmware
+          echo "Clang: $(clang-18 --version | head -n 1)"
+          clang-18 --target=mipsel-unknown-none-elf -march=mips1 -mabi=32 -msoft-float -mno-abicalls -fno-pic -ffreestanding -c -x c /dev/null -o /tmp/mips1_check.o
+          rm -f /tmp/mips1_check.o
+          echo "MIPS-I smoke test OK"
+          # Ensure rustup has aarch64-unknown-linux-musl (for rtl9617c-pon-control)
+          export PATH="$HOME/.cargo/bin:/usr/share/rust/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add aarch64-unknown-linux-musl
+          echo "$(dirname "$(command -v cargo)")" >> "$GITHUB_PATH"
           sudo mkdir -p /workdir
           sudo chown "$USER:$GROUPS" /workdir
 
