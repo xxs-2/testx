@@ -113,6 +113,8 @@ jobs:
           done
           grep -E 'PKG_SOURCE_DATE|PKG_SOURCE_VERSION' package/network/services/uhttpd/Makefile
           grep -E 'MT7981_FW_DIR' package/mtk/drivers/mt_wifi/Makefile | head -n 1
+          test ! -f target/linux/mediatek/patches-6.6/99999-6168-mt7531-dual-cpu-port.patch
+          ! grep -qE 'gmac1|cpu-port|port@5' target/linux/mediatek/dts/mt7981b-qihoo-360t7.dts
           make -j"$(nproc)" || make -j1 V=s
 
       - name: Collect artifacts

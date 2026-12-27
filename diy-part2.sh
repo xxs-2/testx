@@ -41,7 +41,53 @@ sed -i 's/^PKG_MIRROR_HASH:=.*/PKG_MIRROR_HASH:=8305c6d4c63aa3c8f6471c55256a378d
 grep -q '^PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d$' "$UH_MK"
 grep -q '^PKG_MIRROR_HASH:=8305c6d4c63aa3c8f6471c55256a378dd9ee3b2898e0b3c096540ba4ec23f2db$' "$UH_MK"
 
-echo "=== 4. Add minimal pure-AP secure defaults (uci-defaults) ==="
+echo "=== 4. Revert c377f2a dual-cpu-port on 360T7 so lan1-3 + wan bridge cleanly via single eth0 ==="
+rm -f target/linux/mediatek/patches-6.6/99999-6168-mt7531-dual-cpu-port.patch
+test ! -f target/linux/mediatek/patches-6.6/99999-6168-mt7531-dual-cpu-port.patch
+
+python3 - <<'PY'
+import re
+from pathlib import Path
+
+p = Path("target/linux/mediatek/dts/mt7981b-qihoo-360t7.dts")
+dts = p.read_text(encoding="utf-8")
+
+gmac1_block = """\n\tgmac1: mac@1 {
+\t\tcompatible = "mediatek,eth-mac";
+\t\treg = <1>;
+\t\tphy-mode = "2500base-x";
+
+\t\tfixed-link {
+\t\t\tspeed = <2500>;
+\t\t\tfull-duplex;
+\t\t\tpause;
+\t\t};
+\t};\n"""
+
+port5_block = """\n\t\tport@5 {
+\t\t\treg = <5>;
+\t\t\tethernet = <&gmac1>;
+\t\t\tphy-mode = "2500base-x";
+
+\t\t\tfixed-link {
+\t\t\t\tspeed = <2500>;
+\t\t\t\tfull-duplex;
+\t\t\t\tpause;
+\t\t\t};
+\t\t};\n"""
+
+assert gmac1_block in dts, "ERROR: gmac1 block not found in mt7981b-qihoo-360t7.dts"
+assert port5_block in dts, "ERROR: port@5 block not found in mt7981b-qihoo-360t7.dts"
+dts = dts.replace(gmac1_block, "", 1).replace(port5_block, "", 1)
+dts, n = re.subn(r"\n\t\t\tcpu-port = <[56]>;", "", dts)
+assert n == 4, f"ERROR: expected 4 cpu-port lines removed, got {n}"
+assert "gmac1" not in dts and "cpu-port" not in dts and "port@5" not in dts
+assert "port@6" in dts and "ethernet = <&gmac0>;" in dts
+p.write_text(dts, encoding="utf-8")
+print("Reverted mt7981b-qihoo-360t7.dts to single CPU port (gmac0/eth0)")
+PY
+
+echo "=== 5. Add minimal pure-AP secure defaults (uci-defaults) ==="
 mkdir -p files/etc/uci-defaults
 cat <<'EOF' > files/etc/uci-defaults/99-360t7-ap-defaults
 #!/bin/sh
