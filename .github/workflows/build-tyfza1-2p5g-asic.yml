@@ -239,6 +239,17 @@ jobs:
       - name: Compile firmware
         run: |
           cd openwrt
+          # rtl9617c-pon-control (omci staticlib) needs host rustup cargo with musl target,
+          # NOT OpenWrt's prebuilt staging_dir/host/bin/cargo (which lacks aarch64-unknown-linux-musl).
+          export RTL9617C_CARGO="$(command -v cargo)"
+          export RTL9617C_USE_HOST_RUST=0
+          SYSROOT="$("$(dirname "$RTL9617C_CARGO")/rustc" --print sysroot)"
+          echo "RTL9617C_CARGO=${RTL9617C_CARGO}"
+          echo "RTL9617C_RUSTC_SYSROOT=${SYSROOT}"
+          test -d "${SYSROOT}/lib/rustlib/aarch64-unknown-linux-musl" || {
+            echo "::error::Missing aarch64-unknown-linux-musl in ${SYSROOT}!"
+            exit 1
+          }
           make -j"$(nproc)" || make -j1 V=s
 
       - name: Collect artifacts
